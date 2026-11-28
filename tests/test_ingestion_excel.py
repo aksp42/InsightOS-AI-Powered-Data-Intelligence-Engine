@@ -155,3 +155,23 @@ def test_merged_range_scan_reports_uninspectable_sheet(tmp_path: Path) -> None:
 
     path = make_workbook(tmp_path, {"S": [["a"], [1]]})
     assert _merged_ranges(path, "xl/worksheets/missing.xml") is None
+
+
+# --- review finding 1: max_columns applies to every parsed row, not just the header ---
+def test_excel_row_wider_than_column_limit_is_rejected(tmp_path: Path) -> None:
+    path = make_workbook(tmp_path, {"S": [["a", "b"], [1, 2], [1, 2, 3, 4, 5]]})
+    with pytest.raises(InputLimitError, match="data row 1 has 5 cells"):
+        read_excel_file(path, IngestionLimits(max_columns=3), sheet="S")
+
+
+def test_excel_overflow_within_the_limit_is_reported(tmp_path: Path) -> None:
+    path = make_workbook(tmp_path, {"S": [["a", "b"], [1, 2, 3]]})
+    result = read_excel_file(path, IngestionLimits(max_columns=3), sheet="S")
+    assert [w.code for w in result.warnings] == ["ROW_TOO_LONG"]
+
+
+def test_excel_padding_beyond_the_used_range_is_not_counted(tmp_path: Path) -> None:
+    # One far-right cell widens every row the reader yields; empty padding must not trip the limit.
+    path = make_workbook(tmp_path, {"S": [["a", "b"], [1, 2], [3, 4]]})
+    result = read_excel_file(path, IngestionLimits(max_columns=2), sheet="S")
+    assert result.table.row_count == 2

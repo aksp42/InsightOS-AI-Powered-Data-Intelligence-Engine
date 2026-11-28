@@ -31,6 +31,14 @@ class RowCollector:
     def add(self, cells: Sequence[Cell]) -> None:
         """Add one parsed record (``cells`` may be empty for a blank line)."""
         row_id = len(self._rows) + self._pending_blank
+        # The limit applies to the width actually parsed for this row, not only to the header,
+        # and is checked before any extra cells are discarded.
+        if len(cells) > self._limits.max_columns:
+            msg = (
+                f"data row {row_id} has {len(cells)} cells, over the column limit of "
+                f"{self._limits.max_columns} columns"
+            )
+            raise InputLimitError(msg)
 
         if len(cells) > self._width:
             extra = cells[self._width :]

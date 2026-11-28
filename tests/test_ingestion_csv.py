@@ -160,3 +160,25 @@ def test_trailing_blank_rows_do_not_count_against_row_limit() -> None:
 def test_no_value_conversion_happens() -> None:
     result = read('a\nTRUE\n"1,000"\n01/02/2026\n NaN \n')
     assert [r[0] for r in rows(result)] == ["TRUE", "1,000", "01/02/2026", " NaN "]
+
+
+# --- review finding 1: max_columns applies to every parsed row, not just the header ---
+def test_row_wider_than_column_limit_is_rejected_even_if_header_is_narrow() -> None:
+    limits = IngestionLimits(max_columns=3)
+    with pytest.raises(InputLimitError, match="data row 1 has 5 cells"):
+        read_csv_bytes(b"a,b\n1,2\n1,2,3,4,5\n", limits)
+
+
+def test_wide_row_of_only_empty_cells_is_still_counted_against_the_limit() -> None:
+    with pytest.raises(InputLimitError, match="column limit"):
+        read_csv_bytes(b"a,b\n1,2,,,,,\n", IngestionLimits(max_columns=3))
+
+
+def test_overflow_within_the_column_limit_is_reported_not_rejected() -> None:
+    result = read_csv_bytes(b"a,b\n1,2,3\n", IngestionLimits(max_columns=3), delimiter=",")
+    assert [w.code for w in result.warnings] == ["ROW_TOO_LONG"]
+
+
+def test_row_exactly_at_the_column_limit_is_accepted() -> None:
+    result = read_csv_bytes(b"a,b,c\n1,2,3\n", IngestionLimits(max_columns=3))
+    assert result.table.column_count == 3
