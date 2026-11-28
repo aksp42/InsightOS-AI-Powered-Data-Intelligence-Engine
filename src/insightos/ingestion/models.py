@@ -45,6 +45,9 @@ class IngestionResult(VersionedArtifact):
     available_sheets: tuple[str, ...] = ()
     # Cell value type as stored in the workbook, per column name (Excel only).
     native_type_counts: dict[str, dict[str, int]] | None = None
+    # Excel only: per column name, data cells that hold a formula with NO cached value. They are
+    # loaded as absent (None) but are not genuinely empty: their value is unknown.
+    formula_cells_without_cached_value: dict[str, int] | None = None
 
     row_count: int = Field(ge=0)
     column_count: int = Field(ge=1)

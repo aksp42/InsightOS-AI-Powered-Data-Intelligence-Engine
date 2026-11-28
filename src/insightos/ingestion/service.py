@@ -111,6 +111,7 @@ def read_file(
         sheet_name=excel_read.sheet_name,
         available_sheets=excel_read.available_sheets,
         native_type_counts=excel_read.native_type_counts,
+        formula_cells_without_cached_value=excel_read.formula_cells_without_cached_value,
         row_count=excel_read.table.row_count,
         column_count=excel_read.table.column_count,
         original_headers=excel_read.original_headers,

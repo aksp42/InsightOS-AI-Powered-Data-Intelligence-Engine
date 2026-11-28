@@ -179,6 +179,7 @@ def profile_column(
     original_header: str | None,
     cells: Sequence[Cell],
     native_type_counts: dict[str, int] | None = None,
+    unresolved_formula_count: int = 0,
 ) -> ColumnProfile:
     absent = empty = whitespace_only = 0
     present: list[tuple[int, str]] = []  # (row id, value) for present, non-empty values
@@ -267,6 +268,7 @@ def profile_column(
         row_count=len(cells),
         absent_count=absent,
         empty_string_count=empty,
+        unresolved_formula_count=unresolved_formula_count,
         whitespace_only_count=whitespace_only,
         filled_count=len(present),
         distinct_count=len(frequencies),

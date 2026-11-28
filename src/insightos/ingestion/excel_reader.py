@@ -3,8 +3,15 @@
 Policy (implementation baseline):
 
 * ``sheet`` is required; multi-sheet processing is future scope. The error lists the sheets.
-* Cached values are read (``data_only``); formulas are not evaluated or shown. A formula that
-  Excel never calculated therefore appears as an absent cell. This is a known limitation.
+* Cached values are read (``data_only``); formulas are never evaluated and formula text is not
+  loaded. A formula cell has two very different outcomes, and both are reported explicitly:
+  ``FORMULAS_CACHED_VALUES_USED`` (the last calculated value was loaded) and
+  ``FORMULA_NO_CACHED_VALUE`` (the file holds no cached value, typically because it was written
+  by a library and never opened in a spreadsheet application). In the second case the cell is
+  loaded as absent (None) but its value is UNKNOWN, which is not the same as a genuinely empty
+  cell; rows holding only such cells are kept, never treated as blank. Detecting this needs a
+  second read-only pass over the sheet with formulas visible, so Excel parsing does roughly twice
+  the work.
 * Values become text without interpretation: strings unchanged, ints via ``str``, floats via
   ``repr`` (shortest round-trip), booleans ``TRUE``/``FALSE``, dates/times in ISO 8601. The
   workbook's native cell type is recorded per column so profiling can compare it with the text.
@@ -17,6 +24,7 @@ import datetime as dt
 import re
 import zipfile
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -43,6 +51,7 @@ class ExcelReadResult:
     sheet_name: str
     available_sheets: tuple[str, ...]
     native_type_counts: dict[str, dict[str, int]]
+    formula_cells_without_cached_value: dict[str, int]
 
 
 def _native_type(value: object, data_type: str) -> str:
@@ -181,58 +190,162 @@ def read_excel_file(path: Path, limits: IngestionLimits, *, sheet: str | None) -
                 )
             )
 
-        iterator = worksheet.iter_rows()
-        header_cells = next(iterator, None)
-        if header_cells is None:
-            msg = f"sheet {sheet!r} is empty (no header row)"
-            raise IngestionParseError(msg)
-        header_values = [_to_text(c.value) for c in header_cells]
-        while header_values and header_values[-1] is None:  # unused columns past the header
-            header_values.pop()
-        if not header_values:
-            msg = f"sheet {sheet!r} has an empty header row"
-            raise IngestionParseError(msg)
-        width = len(header_values)
-        if width > limits.max_columns:
-            msg = f"input exceeds the column limit of {limits.max_columns} columns"
-            raise InputLimitError(msg)
-
-        collector = RowCollector(width, limits)
-        raw_types: list[list[str | None]] = []
-        for cells in iterator:
-            values: list[Cell] = []
-            types: list[str | None] = []
-            for cell in cells:
-                value = cell.value
-                values.append(_to_text(value))
-                types.append(None if value is None else _native_type(value, cell.data_type))
-            # Only cells inside the header width are kept; the collector reports the rest.
-            while len(values) > width and values[-1] is None:
-                values.pop()
-                types.pop()
-            raw_types.append(types[:width])
-            collector.add(values)
-
-        rows, row_warnings = collector.finish()
-        # `raw_types` lines up with *collected* rows only up to the trimmed tail.
-        counts: list[Counter[str]] = [Counter() for _ in range(width)]
-        for types in raw_types[: len(rows)]:
-            for index, native_name in enumerate(types):
-                if native_name is not None:
-                    counts[index][native_name] += 1
-
-        originals: tuple[str | None, ...] = tuple(header_values)
-        names, header_warnings = normalize_headers(originals)
-        native = {
-            name: dict(sorted(counter.items())) for name, counter in zip(names, counts, strict=True)
-        }
-        return ExcelReadResult(
-            table=InMemoryTable(names, rows),
-            original_headers=originals,
-            warnings=[*warnings, *header_warnings, *row_warnings],
-            sheet_name=sheet,
-            available_sheets=available,
-            native_type_counts=native,
-        )
+        formula_workbook = load_workbook(path, read_only=True, data_only=False)
+        try:
+            return _read_rows(
+                worksheet, formula_workbook[sheet], sheet, available, limits, warnings
+            )
+        finally:
+            formula_workbook.close()
     finally:
         workbook.close()
+
+
+@dataclass
+class _FormulaScan:
+    """Formula cells seen in lockstep with the cached-value pass."""
+
+    uncached_by_column: Counter[int]  # data cells: formula present, cached value absent
+    uncached_rows: set[int]
+    header_uncached_columns: list[int]
+    cached_count: int = 0
+
+
+def _scan_formulas(
+    value_cells: Sequence[Any],
+    formula_cells: Sequence[Any] | None,
+    width: int,
+    scan: _FormulaScan,
+    row_id: int | None,
+) -> bool:
+    """Record formula cells in one row; True if the row holds a formula without a cached value."""
+    if formula_cells is None:
+        return False
+    found = False
+    for col in range(min(width, len(formula_cells), len(value_cells))):
+        if getattr(formula_cells[col], "data_type", "n") != "f":
+            continue
+        if value_cells[col].value is None:
+            found = True
+            if row_id is None:
+                scan.header_uncached_columns.append(col)
+            else:
+                scan.uncached_by_column[col] += 1
+                scan.uncached_rows.add(row_id)
+        else:
+            scan.cached_count += 1
+    return found
+
+
+def _formula_warnings(scan: _FormulaScan) -> list[IngestionWarning]:
+    warnings: list[IngestionWarning] = []
+    uncached = sum(scan.uncached_by_column.values())
+    if uncached:
+        warnings.append(
+            IngestionWarning(
+                code="FORMULA_NO_CACHED_VALUE",
+                message=f"{uncached} formula cell(s) have no cached value (the file was likely "
+                "written by a library and never calculated by a spreadsheet application). They "
+                "are loaded as ABSENT (None) but their value is UNKNOWN: they are not genuinely "
+                "empty. Open and re-save the workbook in a spreadsheet application to calculate "
+                "them",
+                count=uncached,
+                rows=tuple(sorted(scan.uncached_rows)),
+                columns=tuple(sorted(scan.uncached_by_column)),
+            )
+        )
+    if scan.header_uncached_columns:
+        warnings.append(
+            IngestionWarning(
+                code="HEADER_FORMULA_NO_CACHED_VALUE",
+                message="header cell(s) hold a formula without a cached value; the header is "
+                "unknown and was treated as blank",
+                count=len(scan.header_uncached_columns),
+                columns=tuple(sorted(scan.header_uncached_columns)),
+            )
+        )
+    if scan.cached_count:
+        warnings.append(
+            IngestionWarning(
+                code="FORMULAS_CACHED_VALUES_USED",
+                message=f"{scan.cached_count} formula cell(s) were loaded as their cached (last "
+                "calculated) values; formula text is not loaded and nothing is recalculated",
+                count=scan.cached_count,
+            )
+        )
+    return warnings
+
+
+def _read_rows(
+    worksheet: Any,
+    formula_worksheet: Any,
+    sheet: str,
+    available: tuple[str, ...],
+    limits: IngestionLimits,
+    warnings: list[IngestionWarning],
+) -> ExcelReadResult:
+    iterator = worksheet.iter_rows()
+    formula_iter = formula_worksheet.iter_rows()
+    header_cells = next(iterator, None)
+    formula_header = next(formula_iter, None)
+    if header_cells is None:
+        msg = f"sheet {sheet!r} is empty (no header row)"
+        raise IngestionParseError(msg)
+    header_values = [_to_text(c.value) for c in header_cells]
+    # Unused columns past the header are dropped, but a header cell holding a formula (whose
+    # cached value may be missing) is in use: trimming it would turn its column into overflow.
+    formula_flags = [getattr(c, "data_type", "n") == "f" for c in formula_header or []]
+    formula_flags += [False] * (len(header_values) - len(formula_flags))
+    while header_values and header_values[-1] is None and not formula_flags[len(header_values) - 1]:
+        header_values.pop()
+    if not header_values:
+        msg = f"sheet {sheet!r} has an empty header row"
+        raise IngestionParseError(msg)
+    width = len(header_values)
+    if width > limits.max_columns:
+        msg = f"input exceeds the column limit of {limits.max_columns} columns"
+        raise InputLimitError(msg)
+    scan = _FormulaScan(Counter(), set(), [])
+    _scan_formulas(header_cells, formula_header, width, scan, None)
+
+    collector = RowCollector(width, limits)
+    raw_types: list[list[str | None]] = []
+    for row_id, cells in enumerate(iterator):
+        values: list[Cell] = []
+        types: list[str | None] = []
+        for cell in cells:
+            value = cell.value
+            values.append(_to_text(value))
+            types.append(None if value is None else _native_type(value, cell.data_type))
+        # Only cells inside the header width are kept; the collector reports the rest.
+        while len(values) > width and values[-1] is None:
+            values.pop()
+            types.pop()
+        raw_types.append(types[:width])
+        has_formula = _scan_formulas(cells, next(formula_iter, None), width, scan, row_id)
+        collector.add(values, has_content=has_formula)
+
+    rows, row_warnings = collector.finish()
+    # `raw_types` lines up with *collected* rows only up to the trimmed tail.
+    counts: list[Counter[str]] = [Counter() for _ in range(width)]
+    for types in raw_types[: len(rows)]:
+        for index, native_name in enumerate(types):
+            if native_name is not None:
+                counts[index][native_name] += 1
+
+    originals: tuple[str | None, ...] = tuple(header_values)
+    names, header_warnings = normalize_headers(originals)
+    native = {
+        name: dict(sorted(counter.items())) for name, counter in zip(names, counts, strict=True)
+    }
+    return ExcelReadResult(
+        table=InMemoryTable(names, rows),
+        original_headers=originals,
+        warnings=[*warnings, *header_warnings, *row_warnings, *_formula_warnings(scan)],
+        sheet_name=sheet,
+        available_sheets=available,
+        native_type_counts=native,
+        formula_cells_without_cached_value={
+            names[col]: n for col, n in sorted(scan.uncached_by_column.items())
+        },
+    )

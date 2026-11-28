@@ -191,7 +191,7 @@ def test_workbook_over_the_decompressed_limit_is_rejected(tmp_path: Path) -> Non
         data.append(["x" * 50])
     path = make_workbook(tmp_path, {"S": data})
     limits = IngestionLimits(max_xlsx_uncompressed_bytes=1000)
-    with pytest.raises(InputLimitError, match="expands to .* bytes when decompressed"):
+    with pytest.raises(InputLimitError, match=r"expands to \d+ bytes when decompressed"):
         read_excel_file(path, limits, sheet="S")
 
 
@@ -226,3 +226,79 @@ def test_the_default_limit_admits_ordinary_workbooks(tmp_path: Path) -> None:
 def test_default_limit_is_twenty_times_the_default_file_limit() -> None:
     limits = IngestionLimits()
     assert limits.max_xlsx_uncompressed_bytes == 20 * limits.max_file_bytes
+
+
+# --- review finding 4: formulas without cached values are not "genuinely absent" cells ---
+def _with_cached_values(path: Path, replacements: dict[str, str]) -> Path:
+    """Return a copy of a workbook whose sheet XML has cached values written in (as Excel does)."""
+    import zipfile
+
+    out = path.with_name("cached_" + path.name)
+    with zipfile.ZipFile(path) as zin, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+        for info in zin.infolist():
+            data = zin.read(info.filename)
+            if info.filename == "xl/worksheets/sheet1.xml":
+                text = data.decode("utf-8")
+                for old, new in replacements.items():
+                    assert old in text
+                    text = text.replace(old, new)
+                data = text.encode("utf-8")
+            zout.writestr(info, data)
+    return out
+
+
+def test_formula_without_cached_value_is_reported_as_unknown_not_empty(tmp_path: Path) -> None:
+    path = make_workbook(tmp_path, {"S": [["a", "b"], [1, "=1+1"], ["x", "=A3*2"]]})
+    result = read_excel_file(path, LIMITS, sheet="S")
+    assert list(result.table.iter_rows()) == [("1", None), ("x", None)]  # loaded as absent...
+    warning = next(w for w in result.warnings if w.code == "FORMULA_NO_CACHED_VALUE")
+    assert warning.count == 2  # ...but explicitly flagged
+    assert warning.rows == (0, 1)
+    assert warning.columns == (1,)
+    assert "UNKNOWN" in warning.message
+    assert result.formula_cells_without_cached_value == {"b": 2}
+
+
+def test_genuinely_absent_cells_raise_no_formula_warning(tmp_path: Path) -> None:
+    path = make_workbook(tmp_path, {"S": [["a", "b"], [1, None], [None, 2]]})
+    result = read_excel_file(path, LIMITS, sheet="S")
+    assert not any("FORMULA" in w.code for w in result.warnings)
+    assert result.formula_cells_without_cached_value == {}
+
+
+def test_formula_with_cached_value_loads_the_value_and_says_so(tmp_path: Path) -> None:
+    path = make_workbook(tmp_path, {"S": [["a", "b"], [1, "=1+1"]]})
+    cached = _with_cached_values(path, {"<f>1+1</f><v></v>": "<f>1+1</f><v>2</v>"})
+    result = read_excel_file(cached, LIMITS, sheet="S")
+    assert list(result.table.iter_rows()) == [("1", "2")]
+    codes = {w.code: w for w in result.warnings}
+    assert codes["FORMULAS_CACHED_VALUES_USED"].count == 1
+    assert "FORMULA_NO_CACHED_VALUE" not in codes
+    assert result.formula_cells_without_cached_value == {}
+
+
+def test_mixed_cached_and_uncached_formulas_are_counted_separately(tmp_path: Path) -> None:
+    path = make_workbook(tmp_path, {"S": [["a", "b"], [1, "=1+1"], [2, "=2+2"]]})
+    cached = _with_cached_values(path, {"<f>1+1</f><v></v>": "<f>1+1</f><v>2</v>"})
+    result = read_excel_file(cached, LIMITS, sheet="S")
+    codes = {w.code: w for w in result.warnings}
+    assert codes["FORMULAS_CACHED_VALUES_USED"].count == 1
+    assert codes["FORMULA_NO_CACHED_VALUE"].count == 1
+    assert codes["FORMULA_NO_CACHED_VALUE"].rows == (1,)
+
+
+def test_row_holding_only_an_uncached_formula_is_not_treated_as_blank(tmp_path: Path) -> None:
+    path = make_workbook(tmp_path, {"S": [["a", "b"], [1, 2], [None, "=A2+1"]]})
+    result = read_excel_file(path, LIMITS, sheet="S")
+    assert result.table.row_count == 2  # the formula-only last row is kept, not trimmed
+    codes = {w.code for w in result.warnings}
+    assert "TRAILING_BLANK_ROWS_TRIMMED" not in codes
+    assert "BLANK_ROW" not in codes
+    assert "FORMULA_NO_CACHED_VALUE" in codes
+
+
+def test_header_formula_without_cached_value_is_reported(tmp_path: Path) -> None:
+    path = make_workbook(tmp_path, {"S": [["a", '="b"'], [1, 2]]})
+    result = read_excel_file(path, LIMITS, sheet="S")
+    assert "HEADER_FORMULA_NO_CACHED_VALUE" in {w.code for w in result.warnings}
+    assert result.table.column_names == ("a", "unnamed_1")

@@ -59,6 +59,9 @@ class ColumnProfile(InsightOSModel):
     row_count: int = Field(ge=0)
     absent_count: int = Field(ge=0)  # no cell present (None)
     empty_string_count: int = Field(ge=0)  # cell present and ""
+    # Excel: of the absent cells, how many are formulas with NO cached value. Those are not
+    # genuinely empty: their value is unknown. Always 0 for CSV.
+    unresolved_formula_count: int = Field(default=0, ge=0)
     whitespace_only_count: int = Field(ge=0)
     filled_count: int = Field(ge=0)  # present and not empty (whitespace-only counts as filled)
 
@@ -109,7 +112,10 @@ class DatasetProfile(VersionedArtifact):
     total_cells: int = Field(ge=0)
     absent_cells: int = Field(ge=0)
     empty_string_cells: int = Field(ge=0)
-    missing_cells: int = Field(ge=0)  # absent + empty string; null *tokens* are not included
+    # absent + empty string; null *tokens* are not included. For Excel this includes
+    # `unresolved_formula_cells`, whose value is unknown rather than empty.
+    missing_cells: int = Field(ge=0)
+    unresolved_formula_cells: int = Field(default=0, ge=0)
     missing_ratio: float | None
 
     duplicate_row_count: int = Field(ge=0)  # extra copies beyond the first occurrence

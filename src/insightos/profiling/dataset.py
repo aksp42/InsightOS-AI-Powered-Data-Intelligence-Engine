@@ -28,7 +28,12 @@ def profile_table(table: RawTable, ingestion: IngestionResult | None = None) -> 
             if ingestion is not None and ingestion.native_type_counts is not None
             else None
         )
-        columns.append(profile_column(index, name, originals[index], cells, native))
+        unresolved = (
+            ingestion.formula_cells_without_cached_value.get(name, 0)
+            if ingestion is not None and ingestion.formula_cells_without_cached_value is not None
+            else 0
+        )
+        columns.append(profile_column(index, name, originals[index], cells, native, unresolved))
         payload += sum(len(c.encode("utf-8")) for c in cells if c is not None)
 
     row_count, column_count = table.row_count, table.column_count
@@ -70,6 +75,7 @@ def profile_table(table: RawTable, ingestion: IngestionResult | None = None) -> 
         absent_cells=absent,
         empty_string_cells=empty,
         missing_cells=absent + empty,
+        unresolved_formula_cells=sum(c.unresolved_formula_count for c in columns),
         missing_ratio=(absent + empty) / total if total else None,
         duplicate_row_count=sum(n - 1 for n in counts.values() if n > 1),
         duplicate_detection_complete=not excluded,

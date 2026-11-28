@@ -134,3 +134,29 @@ def test_clean_input_reports_complete_duplicate_detection(run: Run, tmp_path: Pa
     profile = _profile(run, tmp_path, b"a,b\n1,2\n1,2\n")
     assert profile.duplicate_detection_complete is True
     assert profile.duplicate_row_count == 1
+
+
+def test_unresolved_formulas_are_distinguished_in_the_profile(run: Run, tmp_path: Path) -> None:
+    from openpyxl import Workbook
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "S"
+    sheet.append(["a", "b"])
+    sheet.append([1, "=1+1"])  # uncached formula: unknown
+    sheet.append([2, None])  # genuinely absent
+    path = tmp_path / "f.xlsx"
+    workbook.save(path)
+    profile = profile_to_run(run, ingest_to_run(run, path, IngestionLimits(), sheet="S"))
+    column = {c.name: c for c in profile.columns}["b"]
+    assert column.absent_count == 2
+    assert column.unresolved_formula_count == 1  # one of the two absent cells is unknown
+    assert profile.unresolved_formula_cells == 1
+    assert profile.missing_cells == 2
+    assert "FORMULA_NO_CACHED_VALUE" in profile.ingestion_warning_codes
+
+
+def test_csv_profiles_have_no_unresolved_formulas(run: Run, source: Path) -> None:
+    profile = profile_to_run(run, ingest_to_run(run, source, IngestionLimits()))
+    assert profile.unresolved_formula_cells == 0
+    assert all(c.unresolved_formula_count == 0 for c in profile.columns)

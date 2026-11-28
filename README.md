@@ -70,6 +70,22 @@ while a bomb is rejected. It is derived from those samples, not from production 
 peak memory (the parser keeps the shared-strings table in memory), so treat it as an engineering
 assumption to calibrate. Not covered: a cap on the number of archive entries.
 
+### Excel formulas: "unknown" is not "empty"
+
+Formulas are never calculated or loaded as text; the cached value stored in the file is used.
+Two outcomes are reported explicitly in `profile/ingestion.json` and the profile:
+
+- `FORMULAS_CACHED_VALUES_USED`: the last calculated value was loaded.
+- `FORMULA_NO_CACHED_VALUE`: the file holds no cached value (typical for workbooks written by a
+  library and never opened in a spreadsheet application). The cell is loaded as *absent*
+  (`None`), but its value is **unknown**, not empty. The warning lists the affected rows and
+  columns, `ColumnProfile.unresolved_formula_count` and `DatasetProfile.unresolved_formula_cells`
+  count them, and they remain included in `missing_cells`. A row holding only such cells is kept,
+  not treated as blank. A header formula without a cached value gets
+  `HEADER_FORMULA_NO_CACHED_VALUE`. Open and re-save the workbook in a spreadsheet application to
+  calculate them. Detecting this needs a second read-only pass, so Excel parsing does about twice
+  the work.
+
 ## Configuration
 
 Precedence (highest first): init kwargs > environment (`INSIGHTOS_*`) > `.env` > TOML file

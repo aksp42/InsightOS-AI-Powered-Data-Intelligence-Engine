@@ -28,8 +28,12 @@ class RowCollector:
         self._blank_rows: list[int] = []
         self._trailing_blank = 0
 
-    def add(self, cells: Sequence[Cell]) -> None:
-        """Add one parsed record (``cells`` may be empty for a blank line)."""
+    def add(self, cells: Sequence[Cell], *, has_content: bool = False) -> None:
+        """Add one parsed record (``cells`` may be empty for a blank line).
+
+        ``has_content`` marks a row whose cells are all absent but which is *not* blank, e.g. an
+        Excel row holding only formulas without cached values; it is kept, never trimmed.
+        """
         row_id = len(self._rows) + self._pending_blank
         # The limit applies to the width actually parsed for this row, not only to the header,
         # and is checked before any extra cells are discarded.
@@ -53,7 +57,7 @@ class RowCollector:
                 self._short.append(row_id)
             row = (*row, *([None] * (self._width - len(row))))
 
-        if all(c is None for c in row):
+        if not has_content and all(c is None for c in row):
             self._pending_blank += 1  # a counter only: trailing blanks may be very numerous
             return
         if row_id >= self._limits.max_rows:
