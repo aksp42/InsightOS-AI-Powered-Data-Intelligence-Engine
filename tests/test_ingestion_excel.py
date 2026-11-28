@@ -229,8 +229,14 @@ def test_default_limit_is_twenty_times_the_default_file_limit() -> None:
 
 
 # --- review finding 4: formulas without cached values are not "genuinely absent" cells ---
-def _with_cached_values(path: Path, replacements: dict[str, str]) -> Path:
-    """Return a copy of a workbook whose sheet XML has cached values written in (as Excel does)."""
+def _with_cached_values(path: Path, cached: dict[str, str]) -> Path:
+    """Copy a workbook, writing cached values for the given formulas (as Excel does on save).
+
+    ``cached`` maps formula text (without ``=``) to its cached value. The writer serialises the
+    empty cached value as ``<v></v>`` or ``<v />`` depending on the platform's XML backend, so
+    both forms are matched.
+    """
+    import re
     import zipfile
 
     out = path.with_name("cached_" + path.name)
@@ -239,9 +245,10 @@ def _with_cached_values(path: Path, replacements: dict[str, str]) -> Path:
             data = zin.read(info.filename)
             if info.filename == "xl/worksheets/sheet1.xml":
                 text = data.decode("utf-8")
-                for old, new in replacements.items():
-                    assert old in text
-                    text = text.replace(old, new)
+                for formula, value in cached.items():
+                    pattern = re.compile(rf"(<f>{re.escape(formula)}</f>)(?:<v></v>|<v\s*/>)")
+                    text, replaced = pattern.subn(rf"\g<1><v>{value}</v>", text)
+                    assert replaced == 1, f"formula {formula!r} not found exactly once"
                 data = text.encode("utf-8")
             zout.writestr(info, data)
     return out
@@ -268,7 +275,7 @@ def test_genuinely_absent_cells_raise_no_formula_warning(tmp_path: Path) -> None
 
 def test_formula_with_cached_value_loads_the_value_and_says_so(tmp_path: Path) -> None:
     path = make_workbook(tmp_path, {"S": [["a", "b"], [1, "=1+1"]]})
-    cached = _with_cached_values(path, {"<f>1+1</f><v></v>": "<f>1+1</f><v>2</v>"})
+    cached = _with_cached_values(path, {"1+1": "2"})
     result = read_excel_file(cached, LIMITS, sheet="S")
     assert list(result.table.iter_rows()) == [("1", "2")]
     codes = {w.code: w for w in result.warnings}
@@ -279,7 +286,7 @@ def test_formula_with_cached_value_loads_the_value_and_says_so(tmp_path: Path) -
 
 def test_mixed_cached_and_uncached_formulas_are_counted_separately(tmp_path: Path) -> None:
     path = make_workbook(tmp_path, {"S": [["a", "b"], [1, "=1+1"], [2, "=2+2"]]})
-    cached = _with_cached_values(path, {"<f>1+1</f><v></v>": "<f>1+1</f><v>2</v>"})
+    cached = _with_cached_values(path, {"1+1": "2"})
     result = read_excel_file(cached, LIMITS, sheet="S")
     codes = {w.code: w for w in result.warnings}
     assert codes["FORMULAS_CACHED_VALUES_USED"].count == 1
