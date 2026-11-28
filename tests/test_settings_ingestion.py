@@ -25,3 +25,10 @@ def test_limits_come_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_non_positive_limits_are_rejected() -> None:
     with pytest.raises(ValueError, match="greater than 0"):
         Settings(ingest_max_rows=0)
+
+
+def test_xlsx_uncompressed_limit_default_and_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = Settings()
+    assert settings.ingest_max_xlsx_uncompressed_bytes == 20 * settings.ingest_max_file_bytes
+    monkeypatch.setenv("INSIGHTOS_INGEST_MAX_XLSX_UNCOMPRESSED_BYTES", "12345")
+    assert IngestionLimits.from_settings(Settings()).max_xlsx_uncompressed_bytes == 12345

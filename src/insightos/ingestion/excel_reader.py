@@ -107,7 +107,28 @@ def _merged_ranges(path: Path, part: str) -> tuple[int, str | None] | None:
     return count, first
 
 
+def _check_decompressed_size(path: Path, limits: IngestionLimits) -> None:
+    """Reject archives that would expand beyond the limit, before any part is read.
+
+    The total comes from the zip central directory. ``zipfile`` never returns more bytes than an
+    entry's declared size, so the declared total bounds what the parser can decompress.
+    """
+    try:
+        with zipfile.ZipFile(path) as archive:
+            total = sum(info.file_size for info in archive.infolist())
+    except (zipfile.BadZipFile, OSError) as exc:
+        msg = f"cannot open the workbook ({type(exc).__name__}): {exc}"
+        raise IngestionParseError(msg) from exc
+    if total > limits.max_xlsx_uncompressed_bytes:
+        msg = (
+            f"the workbook expands to {total} bytes when decompressed, over the limit of "
+            f"{limits.max_xlsx_uncompressed_bytes} bytes"
+        )
+        raise InputLimitError(msg)
+
+
 def read_excel_file(path: Path, limits: IngestionLimits, *, sheet: str | None) -> ExcelReadResult:
+    _check_decompressed_size(path, limits)
     try:
         workbook = load_workbook(path, read_only=True, data_only=True)
     except Exception as exc:  # BadZipFile, InvalidFileException, openpyxl parse failures

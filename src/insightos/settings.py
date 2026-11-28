@@ -71,6 +71,15 @@ class Settings(BaseSettings):
     ingest_max_file_bytes: int = Field(default=52_428_800, gt=0)
     ingest_max_rows: int = Field(default=500_000, gt=0)
     ingest_max_columns: int = Field(default=1000, gt=0)
+    # .xlsx files are zip archives, so a small file can expand enormously (a "zip bomb"), and
+    # the parser holds the shared-strings table in memory. This caps the total decompressed
+    # size of all archive parts, checked from the zip directory before any part is read.
+    # Default 1_048_576_000 = 20 x the default 50 MiB file limit. Rationale: two generated
+    # 50,000-row workbooks expanded 5.2x (mixed random data) and 16.6x (fully repetitive data),
+    # so 20x clears realistic files with headroom while a bomb (hundreds of x) is rejected.
+    # PROVISIONAL: derived from those samples, not from production data or measured peak
+    # memory; Blueprint V2 section 7.1 defers final limits to performance testing.
+    ingest_max_xlsx_uncompressed_bytes: int = Field(default=1_048_576_000, gt=0)
 
     # LLM provider is pluggable and not finalized (Blueprint V2, section 7.5).
     llm_provider: str | None = None

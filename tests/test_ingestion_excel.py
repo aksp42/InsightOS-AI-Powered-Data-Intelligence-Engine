@@ -175,3 +175,54 @@ def test_excel_padding_beyond_the_used_range_is_not_counted(tmp_path: Path) -> N
     path = make_workbook(tmp_path, {"S": [["a", "b"], [1, 2], [3, 4]]})
     result = read_excel_file(path, IngestionLimits(max_columns=2), sheet="S")
     assert result.table.row_count == 2
+
+
+# --- review finding 3: decompressed-size (zip bomb) protection ---
+def _declared_total(path: Path) -> int:
+    import zipfile
+
+    with zipfile.ZipFile(path) as archive:
+        return sum(info.file_size for info in archive.infolist())
+
+
+def test_workbook_over_the_decompressed_limit_is_rejected(tmp_path: Path) -> None:
+    data: list[list[object]] = [["a"]]
+    for _ in range(500):
+        data.append(["x" * 50])
+    path = make_workbook(tmp_path, {"S": data})
+    limits = IngestionLimits(max_xlsx_uncompressed_bytes=1000)
+    with pytest.raises(InputLimitError, match="expands to .* bytes when decompressed"):
+        read_excel_file(path, limits, sheet="S")
+
+
+def test_limit_boundary_is_inclusive(tmp_path: Path) -> None:
+    path = make_workbook(tmp_path, {"S": [["a"], [1]]})
+    total = _declared_total(path)
+    ok = read_excel_file(path, IngestionLimits(max_xlsx_uncompressed_bytes=total), sheet="S")
+    assert ok.table.row_count == 1
+    with pytest.raises(InputLimitError):
+        read_excel_file(path, IngestionLimits(max_xlsx_uncompressed_bytes=total - 1), sheet="S")
+
+
+def test_zip_bomb_is_rejected_from_the_directory_without_decompressing(tmp_path: Path) -> None:
+    import zipfile
+
+    path = tmp_path / "bomb.xlsx"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("xl/sharedStrings.xml", b"\0" * (50 * 1024 * 1024))  # ~50 KB on disk
+    assert path.stat().st_size < 200_000
+    with pytest.raises(InputLimitError, match="decompressed"):
+        read_excel_file(path, IngestionLimits(max_xlsx_uncompressed_bytes=1024 * 1024), sheet="S")
+
+
+def test_the_default_limit_admits_ordinary_workbooks(tmp_path: Path) -> None:
+    data: list[list[object]] = [["a", "b"]]
+    for i in range(2000):
+        data.append([i, "text"])
+    path = make_workbook(tmp_path, {"S": data})
+    assert read_excel_file(path, LIMITS, sheet="S").table.row_count == 2000
+
+
+def test_default_limit_is_twenty_times_the_default_file_limit() -> None:
+    limits = IngestionLimits()
+    assert limits.max_xlsx_uncompressed_bytes == 20 * limits.max_file_bytes

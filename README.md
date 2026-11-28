@@ -57,8 +57,18 @@ insightos profile data.csv --encoding cp1252 --delimiter ";" --runs-dir runs
 This creates `runs/<run_id>/` with the untouched original in `input/` and, in `profile/`,
 `ingestion.json` (encoding, delimiter, headers as read, every warning with affected rows) and
 `profile.json`. Cells are text: `None` means absent, `""` an empty string; nothing is converted,
-trimmed or imputed. Excel needs an explicit `--sheet`. Limits (50 MB, 500,000 rows, 1,000 columns)
-are provisional settings: file size is checked before copying, rows and columns while parsing.
+trimmed or imputed. Excel needs an explicit `--sheet`.
+
+Limits are provisional settings (Blueprint V2 section 7.1 defers final values to performance
+testing): 50 MB file size (checked before copying), 500,000 rows and 1,000 columns (checked while
+parsing; the column limit applies to every row's parsed width, not only the header), and, for
+`.xlsx`, a total decompressed size of 1,048,576,000 bytes (`ingest_max_xlsx_uncompressed_bytes`).
+That last limit guards against zip bombs and is read from the zip directory before any part is
+decompressed. It equals 20 x the file limit: two generated 50,000-row workbooks expanded 5.2x
+(mixed random data) and 16.6x (fully repetitive data), so 20x admits realistic files with headroom
+while a bomb is rejected. It is derived from those samples, not from production data or measured
+peak memory (the parser keeps the shared-strings table in memory), so treat it as an engineering
+assumption to calibrate. Not covered: a cap on the number of archive entries.
 
 ## Configuration
 

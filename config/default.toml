@@ -13,6 +13,9 @@ log_to_file = true
 ingest_max_file_bytes = 52428800
 ingest_max_rows = 500000
 ingest_max_columns = 1000
+# Total decompressed size of an .xlsx archive (zip-bomb protection). 20 x the file limit; see
+# settings.py for the rationale. Provisional until performance testing.
+ingest_max_xlsx_uncompressed_bytes = 1048576000
 
 # LLM provider is pluggable and not finalized; leave unset until selected.
 # llm_provider = ""
