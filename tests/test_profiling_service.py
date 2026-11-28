@@ -87,3 +87,50 @@ def test_excel_native_types_reach_the_profile(run: Run, tmp_path: Path) -> None:
     profile = profile_to_run(run, data)
     assert profile.columns[0].native_type_counts == {"int": 2, "str": 1}
     assert profile.source_format == "xlsx"
+
+
+# --- review finding 2: overflow cells must not create false exact duplicates ---
+def _profile(run: Run, tmp_path: Path, body: bytes) -> DatasetProfile:
+    path = tmp_path / "o.csv"
+    path.write_bytes(body)
+    data = ingest_to_run(run, path, IngestionLimits(), delimiter=",")
+    return profile_to_run(run, data)
+
+
+def test_rows_differing_only_in_discarded_cells_are_not_duplicates(
+    run: Run, tmp_path: Path
+) -> None:
+    profile = _profile(run, tmp_path, b"a,b\n1,2,OVERFLOW-X\n1,2,OVERFLOW-Y\n")
+    assert profile.duplicate_row_count == 0
+    assert profile.duplicate_group_count == 0
+    assert profile.duplicate_detection_complete is False
+    assert profile.rows_excluded_from_duplicate_check == 2
+
+
+def test_identical_overflow_rows_are_also_not_compared(run: Run, tmp_path: Path) -> None:
+    # They may well be true duplicates, but equality cannot be proven from loaded cells alone.
+    profile = _profile(run, tmp_path, b"a,b\n1,2,Z\n1,2,Z\n")
+    assert profile.duplicate_row_count == 0
+    assert profile.duplicate_detection_complete is False
+
+
+def test_unaffected_rows_are_still_counted_exactly(run: Run, tmp_path: Path) -> None:
+    profile = _profile(run, tmp_path, b"a,b\n1,2\n1,2,EXTRA\n1,2\n3,4\n")
+    assert profile.duplicate_row_count == 1  # rows 0 and 2 only
+    assert [g.row_ids for g in profile.duplicate_groups_sample] == [(0, 2)]
+    assert profile.rows_excluded_from_duplicate_check == 1
+    assert profile.duplicate_detection_complete is False
+
+
+def test_empty_overflow_cells_do_not_make_detection_incomplete(run: Run, tmp_path: Path) -> None:
+    # A trailing delimiter adds only empty strings beyond the header: nothing is lost.
+    profile = _profile(run, tmp_path, b"a,b\n1,2,\n1,2,\n")
+    assert profile.duplicate_row_count == 1
+    assert profile.duplicate_detection_complete is True
+    assert profile.rows_excluded_from_duplicate_check == 0
+
+
+def test_clean_input_reports_complete_duplicate_detection(run: Run, tmp_path: Path) -> None:
+    profile = _profile(run, tmp_path, b"a,b\n1,2\n1,2\n")
+    assert profile.duplicate_detection_complete is True
+    assert profile.duplicate_row_count == 1

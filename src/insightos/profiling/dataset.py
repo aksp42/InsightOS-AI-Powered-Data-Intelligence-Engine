@@ -36,14 +36,23 @@ def profile_table(table: RawTable, ingestion: IngestionResult | None = None) -> 
     absent = sum(c.absent_count for c in columns)
     empty = sum(c.empty_string_count for c in columns)
 
-    counts: Counter[Row] = Counter(table.iter_rows())
+    # Rows with discarded non-empty cells are never compared (see DatasetProfile).
+    excluded: frozenset[int] = frozenset(
+        row_id
+        for warning in (ingestion.warnings if ingestion is not None else ())
+        if warning.code == "ROW_TOO_LONG"
+        for row_id in warning.rows
+    )
+    counts: Counter[Row] = Counter(
+        row for row_id, row in enumerate(table.iter_rows()) if row_id not in excluded
+    )
     duplicated = [row for row, n in counts.items() if n > 1]  # insertion (first-seen) order
     sample_keys = duplicated[:MAX_DUPLICATE_GROUPS]
     ids: dict[Row, list[int]] = {row: [] for row in sample_keys}
     empty_rows = 0
     empty_examples: list[int] = []
     for row_id, row in enumerate(table.iter_rows()):
-        if row in ids and len(ids[row]) < MAX_IDS_PER_GROUP:
+        if row_id not in excluded and row in ids and len(ids[row]) < MAX_IDS_PER_GROUP:
             ids[row].append(row_id)
         if all(c is None or c == "" for c in row):
             empty_rows += 1
@@ -63,6 +72,8 @@ def profile_table(table: RawTable, ingestion: IngestionResult | None = None) -> 
         missing_cells=absent + empty,
         missing_ratio=(absent + empty) / total if total else None,
         duplicate_row_count=sum(n - 1 for n in counts.values() if n > 1),
+        duplicate_detection_complete=not excluded,
+        rows_excluded_from_duplicate_check=len(excluded),
         duplicate_group_count=len(duplicated),
         duplicate_groups_sample=tuple(
             DuplicateGroup(row_ids=tuple(ids[row]), copies=counts[row]) for row in sample_keys

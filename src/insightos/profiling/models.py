@@ -113,6 +113,12 @@ class DatasetProfile(VersionedArtifact):
     missing_ratio: float | None
 
     duplicate_row_count: int = Field(ge=0)  # extra copies beyond the first occurrence
+    # Exact-duplicate detection compares only loaded cells. Rows that had non-empty cells
+    # discarded at ingestion (ROW_TOO_LONG) cannot be proven equal to any other row, so they are
+    # excluded from comparison rather than risk a false "duplicate". When any row is excluded the
+    # duplicate counts are a lower bound and `duplicate_detection_complete` is False.
+    duplicate_detection_complete: bool = True
+    rows_excluded_from_duplicate_check: int = Field(default=0, ge=0)
     duplicate_group_count: int = Field(ge=0)
     duplicate_groups_sample: tuple[DuplicateGroup, ...]  # at most 10 groups
 
