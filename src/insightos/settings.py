@@ -65,6 +65,13 @@ class Settings(BaseSettings):
     log_level: LogLevel = "INFO"
     log_to_file: bool = True
 
+    # Ingestion limits. Provisional (Blueprint V2 section 7.1: finalized during implementation
+    # and performance testing). The file size is checked before copying; rows and columns are
+    # enforced while parsing.
+    ingest_max_file_bytes: int = Field(default=52_428_800, gt=0)
+    ingest_max_rows: int = Field(default=500_000, gt=0)
+    ingest_max_columns: int = Field(default=1000, gt=0)
+
     # LLM provider is pluggable and not finalized (Blueprint V2, section 7.5).
     llm_provider: str | None = None
     llm_model: str | None = None

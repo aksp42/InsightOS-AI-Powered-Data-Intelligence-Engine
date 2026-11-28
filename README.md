@@ -9,11 +9,11 @@ preprocessing and consistency improvement. Primary language: Python **3.11**.
 
 ## Status
 
-**Phase 1 - Project Foundation only.** Implemented: packaging, centralized configuration, the
-versioned Pydantic schema base, the run/artifact store, secret-redacting logging, an
-`evaluation/` scaffold, and a minimal CLI. **Not implemented:** ingestion, profiling, DCQS,
-detection, LLM reasoning, cleaning, validation, reporting. This repository was reconstructed
-after the original was lost; no later-phase code exists.
+**Phase 2 - Data Ingestion and Profiling** on top of the accepted Phase 1 foundation.
+Implemented: CSV and single-sheet Excel ingestion with the original preserved byte-for-byte,
+lossless raw values, recorded warnings, safe handling of blank/duplicate headers, a read-only
+deterministic profiler, and `insightos profile`. **Not implemented:** DCQS, detection, LLM
+reasoning, cleaning, validation, reporting.
 
 ## Core principle
 
@@ -35,15 +35,30 @@ src/insightos/
   runs/              run directories, immutable input, atomic artifact persistence
   logging_setup.py   logging with secret redaction
   errors.py          exception hierarchy
-  cli.py             `insightos info` / `--version`
+  ingestion/         CSV/Excel readers, RawTable, limits, IngestionResult (no type inference)
+  profiling/         read-only dataset/column profiling, DatasetProfile
+  cli.py             `insightos info` / `profile` / `--version`
 evaluation/          evaluation harness scaffold (repo-level, not shipped in the wheel)
 config/default.toml  non-secret defaults
-tests/               Phase 1 tests
+tests/               Phase 1 and 2 tests
 ```
 
 Run artifacts live in `runs/<run_id>/` (git-ignored): `manifest.json` plus `input/` (read-only
 original, SHA-256 recorded), `profile/`, `detection/`, `scoring/`, `llm/`, `cleaning/`,
 `validation/`, `report/`.
+
+## Profiling a file
+
+```
+insightos profile data.csv                      # or data.xlsx --sheet "Sheet1"
+insightos profile data.csv --encoding cp1252 --delimiter ";" --runs-dir runs
+```
+
+This creates `runs/<run_id>/` with the untouched original in `input/` and, in `profile/`,
+`ingestion.json` (encoding, delimiter, headers as read, every warning with affected rows) and
+`profile.json`. Cells are text: `None` means absent, `""` an empty string; nothing is converted,
+trimmed or imputed. Excel needs an explicit `--sheet`. Limits (50 MB, 500,000 rows, 1,000 columns)
+are provisional settings: file size is checked before copying, rows and columns while parsing.
 
 ## Configuration
 

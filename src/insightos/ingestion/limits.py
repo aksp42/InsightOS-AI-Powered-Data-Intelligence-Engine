@@ -1,0 +1,28 @@
+"""Ingestion limits (provisional; Blueprint V2 section 7.1 defers final values)."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from pydantic import Field
+
+from insightos.schemas import InsightOSModel
+
+if TYPE_CHECKING:
+    from insightos.settings import Settings
+
+
+class IngestionLimits(InsightOSModel):
+    """Hard limits. File size is checked before copying; rows/columns while parsing."""
+
+    max_file_bytes: int = Field(default=52_428_800, gt=0)
+    max_rows: int = Field(default=500_000, gt=0)  # data rows, excluding the header
+    max_columns: int = Field(default=1000, gt=0)
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> IngestionLimits:
+        return cls(
+            max_file_bytes=settings.ingest_max_file_bytes,
+            max_rows=settings.ingest_max_rows,
+            max_columns=settings.ingest_max_columns,
+        )

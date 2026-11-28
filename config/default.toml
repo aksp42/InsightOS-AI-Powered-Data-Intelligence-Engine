@@ -9,6 +9,11 @@ runs_dir = "runs"
 log_level = "INFO"
 log_to_file = true
 
+# Ingestion limits. Provisional; V2 defers final limits to implementation and performance testing.
+ingest_max_file_bytes = 52428800
+ingest_max_rows = 500000
+ingest_max_columns = 1000
+
 # LLM provider is pluggable and not finalized; leave unset until selected.
 # llm_provider = ""
 # llm_model = ""

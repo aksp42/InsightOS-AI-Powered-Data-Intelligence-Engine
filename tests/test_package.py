@@ -34,10 +34,11 @@ def test_pyproject_targets_python_311(repo_root: Path) -> None:
     assert data["tool"]["ruff"]["target-version"] == "py311"
 
 
-def test_phase1_declares_no_phase2_dependencies(repo_root: Path) -> None:
+def test_declares_only_approved_dependencies(repo_root: Path) -> None:
     data = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
     names = {re.split(r"[<>=!~ ]", dep, maxsplit=1)[0] for dep in data["project"]["dependencies"]}
-    assert names == {"pydantic", "pydantic-settings"}
+    assert names == {"pydantic", "pydantic-settings", "openpyxl"}
+    assert names.isdisjoint({"pandas", "polars"})  # dataframe library is an OPEN decision
 
 
 def test_blueprint_v2_is_present(repo_root: Path) -> None:

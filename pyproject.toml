@@ -8,10 +8,13 @@ dynamic = ["version"]
 description = "InsightOS - AI-assisted, evidence-driven data preprocessing and consistency improvement."
 readme = "README.md"
 requires-python = ">=3.11"
-# Phase 1 runtime dependencies only. Later phases add theirs when they need them.
+# Runtime dependencies. CSV ingestion uses the standard library; openpyxl reads Excel.
+# Pandas/Polars are intentionally NOT dependencies (Blueprint V2 section 16, item 10).
+# Later phases add theirs when they need them.
 dependencies = [
     "pydantic>=2.7,<3",
     "pydantic-settings>=2.3,<3",
+    "openpyxl>=3.1,<4",
 ]
 
 [project.optional-dependencies]
@@ -65,6 +68,11 @@ strict = true
 plugins = ["pydantic.mypy"]
 mypy_path = "src"
 files = ["src/insightos", "evaluation", "tests"]
+
+# openpyxl ships no type information.
+[[tool.mypy.overrides]]
+module = ["openpyxl", "openpyxl.*"]
+ignore_missing_imports = true
 
 [tool.pydantic-mypy]
 init_forbid_extra = true

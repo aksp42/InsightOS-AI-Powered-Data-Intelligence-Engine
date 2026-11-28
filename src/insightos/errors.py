@@ -33,3 +33,27 @@ class ArtifactExistsError(ArtifactError):
 
 class ArtifactNotFoundError(ArtifactError):
     """The requested artifact does not exist."""
+
+
+class IngestionError(InsightOSError):
+    """The input file could not be ingested."""
+
+
+class UnsupportedFormatError(IngestionError):
+    """The file type is not supported."""
+
+
+class InputLimitError(IngestionError):
+    """The input exceeds a configured file, row, or column limit."""
+
+
+class IngestionParseError(IngestionError):
+    """The file content could not be parsed (encoding, quoting, empty file, ...)."""
+
+
+class SheetSelectionError(IngestionError):
+    """An Excel sheet was not selected, or the selected sheet is unusable."""
+
+
+class ProfilingError(InsightOSError):
+    """The dataset could not be profiled."""
