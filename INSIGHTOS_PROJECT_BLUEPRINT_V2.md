@@ -123,7 +123,10 @@ dataset handle that keeps the Pandas/Polars choice reversible) is OPEN (section 
 Purpose: describe the current dataset **without modifying it**.
 
 - **Dataset level:** row/column count, file type/size, missing cells, duplicate rows, empty
-  rows/columns, memory usage.
+  rows/columns, and **cell payload size**: the total UTF-8 byte length of all present cell
+  values (`cell_payload_bytes`). It is a deterministic estimate of data volume, **not** process
+  or in-memory object usage (which depends on platform, Python version and library, and is not
+  profiled).
 - **Column level:** numerical statistics, categorical frequencies/cardinality, text
   length/whitespace/case patterns, date formats/validity, storage type vs potential semantic type,
   relevant patterns.

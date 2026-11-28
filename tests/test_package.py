@@ -70,3 +70,17 @@ def test_python_m_insightos_runs(repo_root: Path) -> None:
     )
     assert result.returncode == 0, result.stderr
     assert insightos.__version__ in result.stdout
+
+
+def test_docs_describe_payload_size_not_memory_usage(repo_root: Path) -> None:
+    blueprint = (repo_root / "INSIGHTOS_PROJECT_BLUEPRINT_V2.md").read_text(encoding="utf-8")
+    start = blueprint.index("### 7.2 Data Profiler")
+    section = blueprint[start : blueprint.index("### 7.3", start)]
+    assert "cell payload size" in section
+    assert "cell_payload_bytes" in section
+    assert "not** process" in section  # explicitly not process/in-memory usage
+    assert "memory usage." not in section  # the ambiguous original wording is gone
+
+    readme = (repo_root / "README.md").read_text(encoding="utf-8")
+    assert "cell_payload_bytes" in readme
+    assert "It is **not** memory usage" in readme

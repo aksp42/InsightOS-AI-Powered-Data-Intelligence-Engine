@@ -78,3 +78,21 @@ def test_provenance_is_absent_without_ingestion_metadata() -> None:
     p = profile_table(table(["a"], [("1",)]))
     assert p.input_sha256 is None
     assert p.columns[0].original_header is None
+
+
+# --- review finding 5: cell_payload_bytes is UTF-8 payload, not process memory ---
+def test_payload_counts_bytes_not_characters_and_ignores_absent_cells() -> None:
+    p = profile_table(table(["a", "b"], [("日本", None), ("", "é")]))
+    assert p.cell_payload_bytes == 6 + 0 + 2  # 日本 = 6 bytes; "" = 0; é = 2; None = not present
+
+
+def test_payload_does_not_depend_on_table_shape_or_python_object_overhead() -> None:
+    wide = profile_table(table(["a", "b", "c", "d"], [("ab", "cd", "ef", "gh")]))
+    tall = profile_table(table(["a"], [("ab",), ("cd",), ("ef",), ("gh",)]))
+    assert wide.cell_payload_bytes == tall.cell_payload_bytes == 8
+
+
+def test_profile_does_not_expose_anything_named_memory() -> None:
+    dumped = profile_table(table(["a"], [("x",)])).model_dump()
+    assert "cell_payload_bytes" in dumped
+    assert not any("memory" in key for key in dumped)

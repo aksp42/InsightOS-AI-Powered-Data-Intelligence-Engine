@@ -70,6 +70,14 @@ while a bomb is rejected. It is derived from those samples, not from production 
 peak memory (the parser keeps the shared-strings table in memory), so treat it as an engineering
 assumption to calibrate. Not covered: a cap on the number of archive entries.
 
+### What `cell_payload_bytes` is (and is not)
+
+`DatasetProfile.cell_payload_bytes` is the total UTF-8 byte length of every present cell value:
+a deterministic estimate of data volume. It is **not** memory usage. Python object overhead,
+parser buffers and process memory vary by platform and version, are not measured, and would make
+profiles non-reproducible. The Blueprint V2 "memory usage" profiling item (section 7.2) is
+satisfied by this payload measure only; process memory is deliberately out of scope.
+
 ### Excel formulas: "unknown" is not "empty"
 
 Formulas are never calculated or loaded as text; the cached value stored in the file is used.
