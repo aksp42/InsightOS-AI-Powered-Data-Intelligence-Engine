@@ -512,8 +512,15 @@ The evaluation harness is built incrementally from early phases onward, not only
   schema foundation, run/artifact store, logging, test foundation, `evaluation/` scaffold. It was
   verified by GitHub Actions on Windows with Python 3.11.9 and 3.13.17 (70 tests, Ruff, mypy
   strict), at commit `56f049c`.
-- Phase 2 (data ingestion and profiling) is in progress. No Phase 3 or later functionality
-  exists yet.
+- Phase 2 (data ingestion and profiling) is implemented and accepted: CSV and single-sheet Excel
+  ingestion with the original preserved byte-for-byte, raw text cells, recorded warnings, safe
+  blank/duplicate header handling, provisional configurable resource limits (section 7.1), a
+  read-only deterministic profiler, and the `insightos profile` command. It was merged into
+  `main` at commit `063813d2d601910c9da4c995400bd8751da9862c` and verified by GitHub Actions on
+  Windows with Python 3.11.9 and 3.13.17: 249 tests passed on each, and Ruff (lint and format)
+  and strict mypy passed.
+- Phase 3 (DCQS scoring) and all later phases have not started. Their open design decisions
+  (section 16) remain unresolved.
 
 ## 16. Open Items
 
