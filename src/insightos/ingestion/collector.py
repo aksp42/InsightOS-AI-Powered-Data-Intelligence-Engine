@@ -63,6 +63,12 @@ class RowCollector:
         if row_id >= self._limits.max_rows:
             msg = f"input exceeds the row limit of {self._limits.max_rows} data rows"
             raise InputLimitError(msg)
+        if (row_id + 1) * self._width > self._limits.max_cells:
+            msg = (
+                f"input exceeds the cell limit of {self._limits.max_cells} cells "
+                f"(data rows x columns; {self._width} columns)"
+            )
+            raise InputLimitError(msg)
         if self._pending_blank:
             first_blank = len(self._rows)
             self._blank_rows.extend(range(first_blank, first_blank + self._pending_blank))

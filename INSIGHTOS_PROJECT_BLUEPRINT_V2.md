@@ -114,7 +114,25 @@ dataset handle that keeps the Pandas/Polars choice reversible) is OPEN (section 
 - **No silent inference:** ingestion must not silently convert null-like tokens or guess types, so
   that profiling and detection see the data as it actually is. The detailed ingestion contract
   (encodings, delimiters, header-row handling, merged cells, etc.) is OPEN.
-- **File/row limits:** to be finalized during implementation and performance testing (OPEN).
+- **File/row limits:** final values are to be set during implementation and performance testing
+  (OPEN). The Phase 2 implementation uses the following **provisional** engineering assumptions,
+  all configurable (`INSIGHTOS_*` / `config/default.toml`) and none validated against production
+  data:
+
+  | Setting | Provisional default | Enforced |
+  |---|---:|---|
+  | `ingest_max_file_bytes` | 52,428,800 | before copying the original |
+  | `ingest_max_rows` | 500,000 | while parsing |
+  | `ingest_max_columns` | 1,000 | while parsing, for every row's width |
+  | `ingest_max_cells` | 5,000,000 | while parsing (data rows x columns; CSV and Excel) |
+  | `ingest_max_xlsx_uncompressed_bytes` | 1,048,576,000 | from the zip directory, before parts are read |
+  | `ingest_max_xlsx_entries` | 1,000 | from the zip end record, before parts are opened |
+
+  Basis: a loaded cell measured about 150 B at the peak of ingestion plus profiling (synthetic
+  data, one machine), the cell cap equals the row limit times 10 columns, generated workbooks
+  expanded 5.2x-16.6x (default 20x the file limit) and had 9-208 archive entries (default 1,000).
+  A violation is an error: the original is retained in the run, but no ingestion or profile
+  artifact is written, so a rejected input never yields a partial profile.
 - **Original preservation:** the uploaded file is stored byte-for-byte as a read-only input
   artifact with its SHA-256 recorded (section 12).
 

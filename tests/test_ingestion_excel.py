@@ -309,3 +309,93 @@ def test_header_formula_without_cached_value_is_reported(tmp_path: Path) -> None
     result = read_excel_file(path, LIMITS, sheet="S")
     assert "HEADER_FORMULA_NO_CACHED_VALUE" in {w.code for w in result.warnings}
     assert result.table.column_names == ("a", "unnamed_1")
+
+
+# --- resource safety: total cell limit (rows x columns) enforced while parsing ---
+def test_excel_total_cell_limit_is_enforced(tmp_path: Path) -> None:
+    path = make_workbook(tmp_path, {"S": [["a", "b"], [1, 2], [3, 4], [5, 6]]})
+    assert read_excel_file(path, IngestionLimits(max_cells=6), sheet="S").table.row_count == 3
+    with pytest.raises(InputLimitError, match="cell limit of 5 cells"):
+        read_excel_file(path, IngestionLimits(max_cells=5), sheet="S")
+
+
+# --- resource safety: archive entry count, from the zip end record before opening parts ---
+def _entry_count(path: Path) -> int:
+    import zipfile
+
+    with zipfile.ZipFile(path) as archive:
+        return len(archive.infolist())
+
+
+def _zip_with_entries(path: Path, count: int) -> Path:
+    import zipfile
+
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as archive:
+        for index in range(count):
+            archive.writestr(f"e{index}", b"")
+    return path
+
+
+def test_entry_limit_boundary_is_inclusive(tmp_path: Path) -> None:
+    path = make_workbook(tmp_path, {"S": [["a"], [1]]})
+    entries = _entry_count(path)
+    ok = read_excel_file(path, IngestionLimits(max_xlsx_entries=entries), sheet="S")
+    assert ok.table.row_count == 1
+    with pytest.raises(InputLimitError, match=r"has \d+ entries|declares \d+ entries"):
+        read_excel_file(path, IngestionLimits(max_xlsx_entries=entries - 1), sheet="S")
+
+
+def test_excess_entries_are_rejected_before_any_part_is_opened(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import zipfile
+
+    path = _zip_with_entries(tmp_path / "many.xlsx", 50)
+
+    def forbidden(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the archive must not be opened once the end record is over the limit")
+
+    monkeypatch.setattr(zipfile, "ZipFile", forbidden)
+    with pytest.raises(InputLimitError, match="declares 50 entries"):
+        read_excel_file(path, IngestionLimits(max_xlsx_entries=10), sheet="S")
+
+
+def test_declared_entry_count_handles_zip64(tmp_path: Path) -> None:
+    from insightos.ingestion.excel_reader import _declared_entry_count
+
+    path = _zip_with_entries(tmp_path / "huge.xlsx", 65_540)  # > 65,535 forces a ZIP64 record
+    assert _declared_entry_count(path) == 65_540
+    with pytest.raises(InputLimitError, match="declares 65540 entries"):
+        read_excel_file(path, LIMITS, sheet="S")
+
+
+def test_understated_end_record_is_still_caught_by_the_exact_count(tmp_path: Path) -> None:
+    import struct
+
+    path = _zip_with_entries(tmp_path / "liar.xlsx", 50)
+    data = bytearray(path.read_bytes())
+    pos = data.rfind(b"PK\x05\x06")
+    struct.pack_into("<HH", data, pos + 8, 1, 1)  # claim a single entry
+    path.write_bytes(bytes(data))
+    from insightos.ingestion.excel_reader import _declared_entry_count
+
+    assert _declared_entry_count(path) == 1  # the cheap pre-check is fooled...
+    with pytest.raises(InputLimitError, match="has 50 entries"):  # ...the exact check is not
+        read_excel_file(path, IngestionLimits(max_xlsx_entries=10), sheet="S")
+
+
+def test_non_zip_input_has_no_declared_entry_count(tmp_path: Path) -> None:
+    from insightos.ingestion.excel_reader import _declared_entry_count
+
+    path = tmp_path / "plain.xlsx"
+    path.write_bytes(b"not a zip at all")
+    assert _declared_entry_count(path) is None
+    with pytest.raises(IngestionParseError, match="cannot open"):
+        read_excel_file(path, LIMITS, sheet="S")
+
+
+def test_many_sheet_workbook_is_within_the_default_entry_limit(tmp_path: Path) -> None:
+    sheets: dict[str, list[list[object]]] = {f"S{i}": [["a"], [i]] for i in range(60)}
+    path = make_workbook(tmp_path, sheets)
+    assert _entry_count(path) < LIMITS.max_xlsx_entries
+    assert read_excel_file(path, LIMITS, sheet="S7").table.row_count == 1

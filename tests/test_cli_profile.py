@@ -62,3 +62,17 @@ def test_profile_does_not_print_secrets(
     main(["profile", str(write_csv(tmp_path)), "--runs-dir", str(tmp_path / "runs")])
     captured = capsys.readouterr()
     assert "sk-very-secret" not in captured.out + captured.err
+
+
+def test_limit_rejection_prints_no_summary_and_writes_no_profile(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("INSIGHTOS_INGEST_MAX_CELLS", "4")  # the sample is 3 rows x 2 columns
+    runs = tmp_path / "runs"
+    code = main(["profile", str(write_csv(tmp_path)), "--runs-dir", str(runs), "--run-id", "r1"])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert captured.out == ""  # no JSON summary that could be mistaken for a result
+    assert "cell limit" in captured.err
+    assert list((runs / "r1" / "profile").iterdir()) == []
+    assert (runs / "r1" / "input" / "d.csv").is_file()  # the original is still preserved

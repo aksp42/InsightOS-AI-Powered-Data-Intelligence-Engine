@@ -182,3 +182,29 @@ def test_overflow_within_the_column_limit_is_reported_not_rejected() -> None:
 def test_row_exactly_at_the_column_limit_is_accepted() -> None:
     result = read_csv_bytes(b"a,b,c\n1,2,3\n", IngestionLimits(max_columns=3))
     assert result.table.column_count == 3
+
+
+# --- resource safety: total cell limit (rows x columns) enforced while parsing ---
+def test_total_cell_limit_is_enforced_while_parsing() -> None:
+    limits = IngestionLimits(max_cells=6)
+    ok = read_csv_bytes(b"a,b\n1,2\n3,4\n5,6\n", limits, delimiter=",")  # 3 rows x 2 = 6
+    assert ok.table.row_count == 3
+    with pytest.raises(InputLimitError, match="cell limit of 6 cells"):
+        read_csv_bytes(b"a,b\n1,2\n3,4\n5,6\n7,8\n", limits, delimiter=",")
+
+
+def test_cell_limit_counts_interior_blank_rows_but_not_trailing_ones() -> None:
+    limits = IngestionLimits(max_cells=6)
+    ok = read_csv_bytes(b"a,b\n1,2\n3,4\n\n\n\n", limits, delimiter=",")  # trailing blanks trimmed
+    assert ok.table.row_count == 2
+    with pytest.raises(InputLimitError, match="cell limit"):
+        read_csv_bytes(b"a,b\n1,2\n\n\n3,4\n", limits, delimiter=",")  # 4 loaded rows x 2 = 8
+
+
+def test_header_only_input_loads_no_cells_and_passes_any_cell_limit() -> None:
+    assert read_csv_bytes(b"a,b\n", IngestionLimits(max_cells=1)).table.row_count == 0
+
+
+def test_wide_header_hits_the_cell_limit_on_the_first_data_row() -> None:
+    with pytest.raises(InputLimitError, match="cell limit"):
+        read_csv_bytes(b"a,b,c,d\n1,2,3,4\n", IngestionLimits(max_cells=3), delimiter=",")

@@ -59,16 +59,41 @@ This creates `runs/<run_id>/` with the untouched original in `input/` and, in `p
 `profile.json`. Cells are text: `None` means absent, `""` an empty string; nothing is converted,
 trimmed or imputed. Excel needs an explicit `--sheet`.
 
-Limits are provisional settings (Blueprint V2 section 7.1 defers final values to performance
-testing): 50 MB file size (checked before copying), 500,000 rows and 1,000 columns (checked while
-parsing; the column limit applies to every row's parsed width, not only the header), and, for
-`.xlsx`, a total decompressed size of 1,048,576,000 bytes (`ingest_max_xlsx_uncompressed_bytes`).
-That last limit guards against zip bombs and is read from the zip directory before any part is
-decompressed. It equals 20 x the file limit: two generated 50,000-row workbooks expanded 5.2x
-(mixed random data) and 16.6x (fully repetitive data), so 20x admits realistic files with headroom
-while a bomb is rejected. It is derived from those samples, not from production data or measured
-peak memory (the parser keeps the shared-strings table in memory), so treat it as an engineering
-assumption to calibrate. Not covered: a cap on the number of archive entries.
+### Ingestion limits (all provisional)
+
+Blueprint V2 section 7.1 defers final limits to performance testing, so every value below is a
+**provisional engineering assumption**, configurable through `INSIGHTOS_*` variables or
+`config/default.toml`. A violation is an error (exit code 1): the original is kept in the run, but
+no `ingestion.json` or `profile.json` is written, so a rejected file never yields a partial
+profile.
+
+| Setting | Default | Enforced | Rationale |
+|---|---:|---|---|
+| `ingest_max_file_bytes` | 52,428,800 | before copying | 50 MiB file-size cap |
+| `ingest_max_rows` | 500,000 | while parsing | data rows, excluding the header |
+| `ingest_max_columns` | 1,000 | while parsing | applies to every row's parsed width, not only the header |
+| `ingest_max_cells` | 5,000,000 | while parsing | data rows x columns (CSV and Excel); see below |
+| `ingest_max_xlsx_uncompressed_bytes` | 1,048,576,000 | from the zip directory, before parts are read | 20x the file limit; see below |
+| `ingest_max_xlsx_entries` | 1,000 | from the zip end record, before parts are opened; exact after opening | see below |
+
+- **Cells (5,000,000 = 500,000 rows x 10 columns).** Rows and columns are limited separately but
+  their product is what is held in memory. Benchmark on the development sandbox (CPython 3.13,
+  Linux, synthetic mixed text/number/date data): a loaded cell costs about 61 B once ingested
+  (peak about 103 B while ingesting) and about 150 B at the peak of ingestion plus profiling. At
+  5,000,000 cells, a 42 MB CSV ingested in 1.1 s and profiled in about 23 s, with a process peak
+  of 653 MiB resident. One machine and synthetic data: very long cell values cost more per cell,
+  which only the file-size limit bounds.
+- **Decompressed size (20x).** Two generated 50,000-row workbooks expanded 5.2x (mixed random
+  data) and 16.6x (fully repetitive data); 20x clears realistic files with headroom while a zip
+  bomb is rejected. It is not derived from production data or measured peak memory (the parser
+  keeps the shared-strings table in memory).
+- **Archive entries (1,000).** Generated workbooks have 9 entries for one sheet and about one more
+  per sheet (18 for 10 sheets, 58 for 50, 208 for 200); images and charts add more. 1,000 leaves
+  about 5x headroom over the 200-sheet case. The count is first read from the zip end record
+  (ZIP64 supported) without parsing the central directory, then re-checked exactly after opening.
+  Residual risk: an archive whose end record understates its entry count can still make the
+  parser read its whole central directory (bounded by the file-size limit) before the exact count
+  rejects it.
 
 ### What `cell_payload_bytes` is (and is not)
 

@@ -11,6 +11,7 @@ from openpyxl import Workbook
 from insightos.errors import (
     ArtifactExistsError,
     InputLimitError,
+    RunError,
     SheetSelectionError,
     UnsupportedFormatError,
 )
@@ -138,3 +139,34 @@ def test_excel_requires_explicit_sheet_and_records_it(run: Run, tmp_path: Path) 
     assert data.result.sheet_name == "Data"
     assert data.result.native_type_counts == {"a": {"int": 1}, "b": {"str": 1}}
     assert reingest_from_run(other, IngestionLimits()).table.row_count == 1
+
+
+# --- rejected inputs must never leave a misleading partial profile behind ---
+def _assert_no_derived_artifacts(run: Run) -> None:
+    assert run.verify_input() is True  # the original is kept intact for audit
+    assert run.read_manifest().input_file is not None
+    profile_dir = run.root / "profile"
+    assert list(profile_dir.iterdir()) == []  # no ingestion.json, no profile.json, nothing
+    with pytest.raises(RunError, match="no ingestion artifact"):
+        reingest_from_run(run, IngestionLimits())
+
+
+def test_cell_limit_rejection_leaves_no_ingestion_or_profile_artifacts(
+    run: Run, csv_path: Path
+) -> None:
+    with pytest.raises(InputLimitError, match="cell limit"):
+        ingest_to_run(run, csv_path, IngestionLimits(max_cells=5))  # data is 3 rows x 3 columns
+    _assert_no_derived_artifacts(run)
+
+
+def test_entry_limit_rejection_leaves_no_ingestion_or_profile_artifacts(
+    run: Run, tmp_path: Path
+) -> None:
+    workbook = Workbook()
+    workbook.active.title = "S"
+    workbook.active.append(["a"])
+    path = tmp_path / "w.xlsx"
+    workbook.save(path)
+    with pytest.raises(InputLimitError, match="entries"):
+        ingest_to_run(run, path, IngestionLimits(max_xlsx_entries=2), sheet="S")
+    _assert_no_derived_artifacts(run)

@@ -71,6 +71,17 @@ class Settings(BaseSettings):
     ingest_max_file_bytes: int = Field(default=52_428_800, gt=0)
     ingest_max_rows: int = Field(default=500_000, gt=0)
     ingest_max_columns: int = Field(default=1000, gt=0)
+    # Total loaded cells (data rows x header width), enforced while parsing CSV and Excel.
+    # Rows and columns are limited separately, but their product is what is held in memory.
+    # Default 5_000_000 = the row limit (500,000) x 10 columns, a typical table width.
+    # Benchmark (this project's sandbox: CPython 3.13, Linux, synthetic mixed text/number/date
+    # rows, tracemalloc): a loaded cell costs ~61 B once ingested (peak ~103 B during ingestion)
+    # and ~150 B at the peak of ingestion plus profiling. At 5,000,000 cells a 42 MB CSV
+    # ingested in 1.1 s, profiled in ~23 s, and the whole process peaked at 653 MiB resident.
+    # PROVISIONAL: one machine, synthetic data; very long cell values cost more per cell
+    # (the file-size limit bounds total text). Blueprint V2 section 7.1 defers final limits to
+    # performance testing.
+    ingest_max_cells: int = Field(default=5_000_000, gt=0)
     # .xlsx files are zip archives, so a small file can expand enormously (a "zip bomb"), and
     # the parser holds the shared-strings table in memory. This caps the total decompressed
     # size of all archive parts, checked from the zip directory before any part is read.
@@ -80,6 +91,16 @@ class Settings(BaseSettings):
     # PROVISIONAL: derived from those samples, not from production data or measured peak
     # memory; Blueprint V2 section 7.1 defers final limits to performance testing.
     ingest_max_xlsx_uncompressed_bytes: int = Field(default=1_048_576_000, gt=0)
+    # Entries (parts) in the .xlsx zip archive, checked from the zip's end-of-central-directory
+    # record before the directory is parsed or any part opened, then exactly after opening.
+    # Default 1_000. Measured archive sizes of generated workbooks: 9 entries for one sheet,
+    # 18 for 10 sheets, 58 for 50, 208 for 200 (about one extra entry per sheet; images and
+    # charts add more). 1,000 leaves ~5x headroom over the 200-sheet case while rejecting
+    # archives padded with tens of thousands of tiny entries. PROVISIONAL, derived from
+    # generated files only. Residual risk: an archive whose end record understates its entry
+    # count can still make the parser read its whole central directory (bounded by the file-size
+    # limit) before the exact post-open count rejects it.
+    ingest_max_xlsx_entries: int = Field(default=1000, gt=0)
 
     # LLM provider is pluggable and not finalized (Blueprint V2, section 7.5).
     llm_provider: str | None = None

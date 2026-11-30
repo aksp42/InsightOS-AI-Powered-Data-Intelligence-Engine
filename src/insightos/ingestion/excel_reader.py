@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import struct
 import zipfile
 from collections import Counter
 from collections.abc import Sequence
@@ -116,18 +117,72 @@ def _merged_ranges(path: Path, part: str) -> tuple[int, str | None] | None:
     return count, first
 
 
-def _check_decompressed_size(path: Path, limits: IngestionLimits) -> None:
-    """Reject archives that would expand beyond the limit, before any part is read.
+_EOCD = b"PK\x05\x06"  # end of central directory record
+_ZIP64_LOCATOR = b"PK\x06\x07"
+_ZIP64_EOCD = b"PK\x06\x06"
 
-    The total comes from the zip central directory. ``zipfile`` never returns more bytes than an
-    entry's declared size, so the declared total bounds what the parser can decompress.
+
+def _declared_entry_count(path: Path) -> int | None:
+    """Entry count from the zip end-of-central-directory record, without parsing the directory.
+
+    Handles ZIP64. Returns None when the record cannot be read, in which case the exact count
+    taken after opening the archive is still enforced.
     """
     try:
+        with path.open("rb") as handle:
+            handle.seek(0, 2)
+            size = handle.tell()
+            window = min(size, 22 + 65535)  # fixed record + the longest possible comment
+            handle.seek(size - window)
+            tail = handle.read(window)
+            pos = tail.rfind(_EOCD)
+            if pos < 0 or len(tail) - pos < 22:
+                return None
+            total = int(struct.unpack_from("<H", tail, pos + 10)[0])
+            if total != 0xFFFF:
+                return total
+            loc = pos - 20  # the ZIP64 locator sits immediately before the end record
+            if loc < 0 or tail[loc : loc + 4] != _ZIP64_LOCATOR:
+                return None
+            handle.seek(int(struct.unpack_from("<Q", tail, loc + 8)[0]))
+            record = handle.read(56)
+            if len(record) < 56 or record[:4] != _ZIP64_EOCD:
+                return None
+            return int(struct.unpack_from("<Q", record, 32)[0])
+    except (OSError, struct.error):
+        return None
+
+
+def _check_archive(path: Path, limits: IngestionLimits) -> None:
+    """Reject archives with too many entries or too much decompressed data, before any part is
+    read.
+
+    The entry count is first read from the end record (cheap, before the central directory is
+    parsed), then re-checked exactly after opening. The decompressed total comes from the zip
+    directory; ``zipfile`` never returns more bytes than an entry's declared size, so the
+    declared total bounds what the parser can decompress.
+    """
+    declared = _declared_entry_count(path)
+    if declared is not None and declared > limits.max_xlsx_entries:
+        msg = (
+            f"the workbook archive declares {declared} entries, over the limit of "
+            f"{limits.max_xlsx_entries} entries"
+        )
+        raise InputLimitError(msg)
+    try:
         with zipfile.ZipFile(path) as archive:
-            total = sum(info.file_size for info in archive.infolist())
+            infos = archive.infolist()
+            entries = len(infos)
+            total = sum(info.file_size for info in infos)
     except (zipfile.BadZipFile, OSError) as exc:
         msg = f"cannot open the workbook ({type(exc).__name__}): {exc}"
         raise IngestionParseError(msg) from exc
+    if entries > limits.max_xlsx_entries:
+        msg = (
+            f"the workbook archive has {entries} entries, over the limit of "
+            f"{limits.max_xlsx_entries} entries"
+        )
+        raise InputLimitError(msg)
     if total > limits.max_xlsx_uncompressed_bytes:
         msg = (
             f"the workbook expands to {total} bytes when decompressed, over the limit of "
@@ -137,7 +192,7 @@ def _check_decompressed_size(path: Path, limits: IngestionLimits) -> None:
 
 
 def read_excel_file(path: Path, limits: IngestionLimits, *, sheet: str | None) -> ExcelReadResult:
-    _check_decompressed_size(path, limits)
+    _check_archive(path, limits)
     try:
         workbook = load_workbook(path, read_only=True, data_only=True)
     except Exception as exc:  # BadZipFile, InvalidFileException, openpyxl parse failures
